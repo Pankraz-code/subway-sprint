@@ -51,6 +51,7 @@
     <span class="key">⬅️ ➡️ / A D – Carven (lenken)</span>
     <span class="key">⬆️ / W – Anhockern (schneller)</span>
     <span class="key">⬇️ / S – Pflugbremse (langsamer)</span>
+    <span class="key">C / Leertaste – Hocken (Tiefschnee)</span>
     <span class="key">P – Pause</span>
     <span class="key">📱 Wischen – Touch-Steuerung</span>
   </div>
@@ -237,10 +238,10 @@
   const G = {
     state: 'menu', // menu | run | pause | over
     position: 0, speed: 0, playerX: 0,
-    score: 0, onigiri: 0, best: 0,
+    score: 0, onigiri: 0, bonus: 0, best: 0,
     shake: 0, flash: 0, skyOffset: 0, hillOffset: 0,
-    keys: { left: false, right: false, up: false, down: false },
-    touch: { active: false, left: false, right: false, up: false, down: false }
+    keys: { left: false, right: false, up: false, down: false, crouch: false },
+    touch: { active: false, left: false, right: false, up: false, down: false, crouch: false }
   };
   try { G.best = parseInt(localStorage.getItem('japanPowderSkiBest') || '0', 10) || 0; } catch (e) { }
 
@@ -255,23 +256,25 @@
     ArrowLeft: 'left', KeyA: 'left',
     ArrowRight: 'right', KeyD: 'right',
     ArrowUp: 'up', KeyW: 'up',
-    ArrowDown: 'down', KeyS: 'down'
+    ArrowDown: 'down', KeyS: 'down',
+    KeyC: 'crouch', Space: 'crouch'
   };
   window.addEventListener('keydown', (e) => {
+    if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyR') && (G.state === 'menu' || G.state === 'over')) { startGame(); e.preventDefault(); return; }
     if (keyMap[e.code] !== undefined) { G.keys[keyMap[e.code]] = true; e.preventDefault(); }
     if (e.code === 'KeyP') { togglePause(); e.preventDefault(); }
     if (e.code === 'KeyM') { toggleMute(); }
-    if (e.code === 'KeyR' && G.state === 'over') { startGame(); }
-    if ((e.code === 'Space' || e.code === 'Enter') && (G.state === 'menu' || G.state === 'over')) { startGame(); e.preventDefault(); }
   });
   window.addEventListener('keyup', (e) => {
     if (keyMap[e.code] !== undefined) { G.keys[keyMap[e.code]] = false; e.preventDefault(); }
   });
-  let lastTouch = null;
+  let lastTouch = null, touchStartTime = 0, touchMoved = false;
   canvas.addEventListener('touchstart', (e) => {
     e.preventDefault();
     const t = e.touches[0];
     lastTouch = { x: t.clientX, y: t.clientY };
+    touchStartTime = performance.now();
+    touchMoved = false;
     G.touch.active = true;
     G.touch.left = t.clientX < width / 2;
     G.touch.right = t.clientX >= width / 2;
@@ -283,11 +286,13 @@
     const t = e.touches[0];
     if (!lastTouch) return;
     const dx = t.clientX - lastTouch.x, dy = t.clientY - lastTouch.y;
+    if (Math.abs(dx) > 24 || Math.abs(dy) > 24) touchMoved = true;
     if (Math.abs(dx) > 24) { G.touch.left = dx < 0; G.touch.right = dx > 0; lastTouch = { x: t.clientX, y: t.clientY }; }
     if (Math.abs(dy) > 24) { G.touch.up = dy < 0; G.touch.down = dy > 0; lastTouch = { x: t.clientX, y: t.clientY }; }
   }, { passive: false });
   canvas.addEventListener('touchend', (e) => {
     e.preventDefault();
+    if (!touchMoved && performance.now() - touchStartTime < 260 && G.state === 'run') G.touch.crouch = !G.touch.crouch;
     G.touch.active = false; G.touch.left = G.touch.right = G.touch.up = G.touch.down = false; lastTouch = null;
   }, { passive: false });
 
@@ -302,7 +307,10 @@
     if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
     G.state = 'run';
     G.position = 0; G.speed = maxSpeed * 0.35; G.playerX = 0;
-    G.score = 0; G.onigiri = 0; G.shake = 0; G.flash = 0;
+    G.score = 0; G.onigiri = 0; G.bonus = 0; G.shake = 0; G.flash = 0;
+    G.keys.left = G.keys.right = G.keys.up = G.keys.down = G.keys.crouch = false;
+    G.touch.crouch = false;
+    for (const seg of segments) for (const s of seg.sprites) s.hit = false;
     spray.length = 0;
     menuEl.classList.add('hidden'); overEl.classList.add('hidden'); pauseEl.classList.add('hidden');
   }
@@ -314,11 +322,12 @@
   function update(dt) {
     const playerSegment = findSegment(G.position + playerZ);
     const speedPercent = G.speed / maxSpeed;
-    const dx = dt * 2.2 * speedPercent;
+    const crouch = G.keys.crouch || G.touch.crouch;
+    const dx = dt * 2.2 * speedPercent * (crouch ? 1.3 : 1); // gehockt: wendiger
     const startPosition = G.position;
 
     G.position = increase(G.position, dt * G.speed, trackLength);
-    G.score = Math.floor(G.position / segLen * 2) + G.onigiri * 50;
+    G.score = Math.floor(G.position / segLen * 2) + G.onigiri * 50 + G.bonus;
 
     const left = G.keys.left || G.touch.left;
     const right = G.keys.right || G.touch.right;
@@ -331,11 +340,12 @@
 
     if (up) G.speed += accel * 2 * dt;
     else if (down) G.speed += brakeDecel * dt;
+    else if (crouch) G.speed += accel * 0.6 * dt; // Hocke hält das Tempo
     else G.speed += (G.speed < maxSpeed * 0.45 ? accel * dt : decel * dt);
 
     if (G.playerX < -1 || G.playerX > 1) {
-      if (G.speed > segLen * 6) G.speed += offRoadDecel * dt; // Tiefschnee bremst
-      // Schneespritz im Tiefschnee
+      // Tiefschnee bremst — im Hocken weniger
+      if (G.speed > segLen * 6) G.speed += offRoadDecel * (crouch ? 0.3 : 1) * dt;
       if (Math.random() < speedPercent * 0.9) spawnSpray(speedPercent, true);
     }
     G.playerX = Math.max(-1.7, Math.min(1.7, G.playerX));
@@ -352,7 +362,7 @@
           }
         } else if (s.type === 'torii') {
           if (!s.hit && Math.abs(s.offset - G.playerX) < 0.55 && n === 0) {
-            s.hit = true; G.onigiri += 0; G.score += 100;
+            s.hit = true; G.bonus += 100;
             beep(523, 0.12, 'triangle', 0.2); setTimeout(() => beep(784, 0.16, 'triangle', 0.2), 90);
           }
         } else {
@@ -587,13 +597,10 @@
     const w = scale * worldW * width / 2;
     const h = scale * worldH * width / 2;
     if (h <= 2 || w <= 2) return;
-    const top = sy - h;
-    if (top >= clipY || sy <= top) { /* verdeckt */ }
-    const drawH = Math.min(h, clipY - top);
-    if (drawH <= 0) return;
-    const alpha = fog;
+    if (sy - h >= clipY) return; // komplett hinter einer Kuppe verdeckt
     ctx.save();
-    ctx.globalAlpha = Math.max(0.15, alpha);
+    ctx.beginPath(); ctx.rect(0, 0, width, clipY); ctx.clip();
+    ctx.globalAlpha = Math.max(0.15, fog);
     if (s.type === 'tree') drawTree(sx, sy, w, h);
     else if (s.type === 'rock') drawRock(sx, sy, w, h);
     else if (s.type === 'torii') drawTorii(sx, sy, w, h);
@@ -670,7 +677,8 @@
     const speedP = G.speed / maxSpeed;
     const steer = (G.keys.right || G.touch.right ? 1 : 0) - (G.keys.left || G.touch.left ? 1 : 0);
     const lean = steer * (0.10 + speedP * 0.22);
-    const crouch = (G.keys.down || G.touch.down) ? 0.12 : (G.keys.up || G.touch.up) ? 0 : 0.05;
+    const crouchKey = G.keys.crouch || G.touch.crouch;
+    const crouch = (G.keys.down || G.touch.down) ? 0.12 : crouchKey ? 0.24 : (G.keys.up || G.touch.up) ? 0 : 0.05;
     const h = height * 0.17 * (1 - crouch);
     ctx.save();
     ctx.translate(x, y);

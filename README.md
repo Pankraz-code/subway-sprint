@@ -19,6 +19,7 @@ komplett in einer einzigen Datei (`japan-powder-ski.html`) — kein Build, keine
 | Carven (lenken) | ← / → oder A / D | Wischen nach links / rechts |
 | Anhockern (schneller) | ↑ / W | Wischen nach oben |
 | Pflugbremse | ↓ / S | Wischen nach unten |
+| Hocken (wendiger, weniger Tiefschnee-Bremsung) | C / Leertaste | Kurzer Tipp |
 | Pause | P | – |
 | Ton an/aus | M | 🔊-Button |
 
